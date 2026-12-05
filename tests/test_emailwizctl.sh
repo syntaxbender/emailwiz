@@ -241,7 +241,8 @@ EMAILWIZ_APP_DIR="$test_root/missing-installed-app" \
 export EMAILWIZ_APP_DIR="$repo_dir/app"
 
 MOCK_DOVECOT_VERSION=2.3.16 "$ctl" domain add example.com --no-reload
-MOCK_DOVECOT_VERSION=2.3.16 "$ctl" domain add example.net --no-reload
+PATH="$repo_dir:$PATH" MOCK_DOVECOT_VERSION=2.3.16 \
+	sh "$repo_dir/adddomain.sh" Example.NET --no-reload
 
 assert_contains 'auth_username_format = %Lu' "$EMAILWIZ_DOVECOT_CONF"
 assert_contains 'auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@' "$EMAILWIZ_DOVECOT_CONF"
@@ -301,6 +302,14 @@ assert_sql ahmet.mehmet@example.com "SELECT u.email FROM mail_users u JOIN domai
 storage_user=$("$bin_dir/sqlite3" "$EMAILWIZ_DB_PATH" "SELECT 'mailbox.' || storage_id || '@emailwiz.internal' FROM mailboxes;")
 assert_sql "$storage_user|$storage_user" "SELECT group_concat(storage_user, '|') FROM (SELECT 'mailbox.' || m.storage_id || '@emailwiz.internal' AS storage_user FROM mail_users u JOIN mailboxes m ON m.id = u.mailbox_id WHERE u.email IN ('alice@example.com', 'ahmet.mehmet@example.com') ORDER BY u.email);"
 assert_sql 0 "SELECT COUNT(*) FROM mail_users WHERE email = 'info@example.net' AND password_hash IS NOT NULL;"
+
+# The generated SMTP sender map resolves registered logins on the added domain.
+printf 'support password\n' | MOCK_DOVECOT_VERSION=2.3.16 "$ctl" alias add \
+	support@example.net --to alice@example.com --password-stdin
+sender_query=$(sed -n 's/^query = //p' "$EMAILWIZ_POSTFIX_DIR/emailwiz-sender-logins.cf")
+assert_sql support@example.net "$(printf '%s\n' "$sender_query" | sed 's/%s/support@example.net/g')"
+assert_sql '' "$(printf '%s\n' "$sender_query" | sed 's/%s/info@example.net/g')"
+"$ctl" user delete support@example.net --purge
 
 # Dotted spellings are one canonical identity and cannot be registered twice.
 if printf 'password\n' | MOCK_DOVECOT_VERSION=2.3.16 "$ctl" user add \
