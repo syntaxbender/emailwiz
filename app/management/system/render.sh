@@ -22,7 +22,7 @@ ssl = required
 ssl_min_protocol = TLSv1.2
 ssl_prefer_server_ciphers = no
 auth_mechanisms = plain login
-auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@
+auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@-
 auth_username_format = %Lu
 recipient_delimiter = +
 protocols = imap pop3 lmtp
@@ -115,7 +115,7 @@ ssl = required
 ssl_min_protocol = TLSv1.2
 ssl_server_prefer_ciphers = client
 auth_mechanisms = plain login
-auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@
+auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@-
 auth_username_format = %{user | lower}
 recipient_delimiter = +
 protocols {

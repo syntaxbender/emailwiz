@@ -245,7 +245,7 @@ PATH="$repo_dir:$PATH" MOCK_DOVECOT_VERSION=2.3.16 \
 	sh "$repo_dir/adddomain.sh" Example.NET --no-reload
 
 assert_contains 'auth_username_format = %Lu' "$EMAILWIZ_DOVECOT_CONF"
-assert_contains 'auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@' "$EMAILWIZ_DOVECOT_CONF"
+assert_contains 'auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@-' "$EMAILWIZ_DOVECOT_CONF"
 assert_contains 'recipient_delimiter = +' "$EMAILWIZ_DOVECOT_CONF"
 assert_contains 'postmaster_address = postmaster@mail.example.com' "$EMAILWIZ_DOVECOT_CONF"
 assert_contains 'driver = sqlite' "$EMAILWIZ_DOVECOT_SQL_CONF"
@@ -331,7 +331,13 @@ if MOCK_DOVECOT_VERSION=2.3.16 "$ctl" alias add missing-target@example.com \
 fi
 
 # Non-empty pre-existing mail is never adopted or modified.
-mkdir "$test_root/home/bob/Mail"
+"$bin_dir/sqlite3" "$EMAILWIZ_DB_PATH" "CREATE TRIGGER reject_bob BEFORE INSERT ON mail_users WHEN NEW.email = 'bob@example.com' BEGIN SELECT RAISE(ABORT, 'test error'); END;"
+if printf 'password\n' | "$ctl" user add bob@example.com --unix-user bob --password-stdin >/dev/null 2>&1; then
+	printf 'Registration succeeded despite a failed address insert.\n' >&2
+	exit 1
+fi
+assert_sql 0 "SELECT COUNT(*) FROM mailboxes WHERE home_path = '$test_root/home/bob';"
+"$bin_dir/sqlite3" "$EMAILWIZ_DB_PATH" 'DROP TRIGGER reject_bob;'
 printf 'existing mail\n' > "$test_root/home/bob/Mail/existing"
 if printf 'password\n' | MOCK_DOVECOT_VERSION=2.3.16 "$ctl" user add \
 	bob@example.com --unix-user bob --password-stdin >/dev/null 2>&1; then
@@ -363,7 +369,7 @@ MOCK_DOVECOT_VERSION=2.4.2 "$ctl" system render --no-reload
 assert_contains 'dovecot_config_version = 2.4.0' "$EMAILWIZ_DOVECOT_CONF"
 assert_contains 'sqlite_readonly = yes' "$EMAILWIZ_DOVECOT_CONF"
 assert_contains 'auth_username_format = %{user | lower}' "$EMAILWIZ_DOVECOT_CONF"
-assert_contains 'auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@' "$EMAILWIZ_DOVECOT_CONF"
+assert_contains 'auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@-' "$EMAILWIZ_DOVECOT_CONF"
 assert_contains 'recipient_delimiter = +' "$EMAILWIZ_DOVECOT_CONF"
 assert_contains 'postmaster_address = postmaster@mail.example.com' "$EMAILWIZ_DOVECOT_CONF"
 assert_contains 'ssl_server_cert_file = ' "$EMAILWIZ_DOVECOT_CONF"

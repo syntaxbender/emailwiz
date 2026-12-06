@@ -59,7 +59,9 @@ alias_add() {
 		q_hash=$(sql_escape "$password_hash")
 		password_sql="'$q_hash'"
 	fi
-	sql "INSERT INTO mail_users(mailbox_id, domain_id, localpart, canonical_localpart, email, password_hash) SELECT $mailbox_id, id, '$q_localpart', '$q_canonical_localpart', '$q_address', $password_sql FROM domains WHERE name = '$q_domain' AND enabled = 1;"
+	sql "INSERT INTO mail_users(mailbox_id, domain_id, localpart, canonical_localpart, email, password_hash)
+		VALUES($mailbox_id, (SELECT id FROM domains WHERE name = '$q_domain' AND enabled = 1),
+			'$q_localpart', '$q_canonical_localpart', '$q_address', $password_sql);"
 	if [ "$password_mode" = none ]; then
 		say "Created delivery-only alias $address -> $target ($home/Mail)."
 	else

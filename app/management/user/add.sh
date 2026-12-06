@@ -37,8 +37,12 @@ user_add() {
 	q_localpart=$(sql_escape "$localpart")
 	q_hash=$(sql_escape "$password_hash")
 	prepare_mail_home "$home" "$uid" "$gid"
-	sql "INSERT INTO mailboxes(storage_id, home_path, uid, gid) VALUES(lower(hex(randomblob(16))), '$q_home', $uid, $gid);"
-	mailbox_id=$(sql "SELECT id FROM mailboxes WHERE home_path = '$q_home';")
-	sql "INSERT INTO mail_users(mailbox_id, domain_id, localpart, canonical_localpart, email, password_hash) SELECT $mailbox_id, id, '$q_localpart', '$q_canonical_localpart', '$q_address', '$q_hash' FROM domains WHERE name = '$q_domain' AND enabled = 1;"
+	sql "BEGIN IMMEDIATE;
+		INSERT INTO mailboxes(storage_id, home_path, uid, gid)
+			VALUES(lower(hex(randomblob(16))), '$q_home', $uid, $gid);
+		INSERT INTO mail_users(mailbox_id, domain_id, localpart, canonical_localpart, email, password_hash)
+			VALUES(last_insert_rowid(), (SELECT id FROM domains WHERE name = '$q_domain' AND enabled = 1),
+				'$q_localpart', '$q_canonical_localpart', '$q_address', '$q_hash');
+		COMMIT;"
 	say "Created mail user $address -> $home/Mail (Unix owner: $unix_user, UID $uid, GID $gid)."
 }

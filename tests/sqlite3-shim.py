@@ -24,7 +24,9 @@ def main() -> int:
     column_mode = False
     while args and args[0].startswith("-"):
         option = args.pop(0)
-        if option == "-header":
+        if option == "-bail":
+            continue
+        elif option == "-header":
             show_header = True
         elif option == "-column":
             column_mode = True

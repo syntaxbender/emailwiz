@@ -7,7 +7,7 @@ sql_escape() {
 }
 
 sql() {
-	"$SQLITE3" "$DB_PATH" "PRAGMA foreign_keys = ON; $1"
+	"$SQLITE3" -bail "$DB_PATH" "PRAGMA foreign_keys = ON; $1"
 }
 
 database_exists() {
