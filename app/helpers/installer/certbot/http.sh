@@ -1,7 +1,11 @@
 #!/bin/sh
 
 emailwiz_certbot_http_method() {
-	listeners=$(netstat -ltnp 2>/dev/null | awk '$4 ~ /:80$/ { print }')
+	tcp_listeners=$(netstat -ltnp 2>/dev/null) || {
+		emailwiz_certbot_error "Could not inspect TCP listeners for HTTP-01."
+		return 1
+	}
+	listeners=$(printf '%s\n' "$tcp_listeners" | awk '$4 ~ /:80$/ { print }')
 	has_nginx=0
 	has_apache=0
 	case "$listeners" in *nginx*) has_nginx=1 ;; esac
@@ -27,19 +31,19 @@ emailwiz_certbot_run_http() {
 	case "$http_method" in
 		nginx)
 			printf '%s\n' "HTTP-01 method selected: Nginx (active TCP/80 listener detected)." >&2
-			apt-get install -y certbot python3-certbot-nginx >&2
+			apt-get install -y --no-remove certbot python3-certbot-nginx >&2 || return 1
 			certbot certonly --nginx --cert-name "$hostname" -d "$hostname" \
 				--non-interactive --register-unsafely-without-email --agree-tos >&2
 			;;
 		apache)
 			printf '%s\n' "HTTP-01 method selected: Apache (active TCP/80 listener detected)." >&2
-			apt-get install -y certbot python3-certbot-apache >&2
+			apt-get install -y --no-remove certbot python3-certbot-apache >&2 || return 1
 			certbot certonly --apache --cert-name "$hostname" -d "$hostname" \
 				--non-interactive --register-unsafely-without-email --agree-tos >&2
 			;;
 		standalone)
 			printf '%s\n' "HTTP-01 method selected: Certbot standalone (TCP/80 is currently unused)." >&2
-			apt-get install -y certbot >&2
+			apt-get install -y --no-remove certbot >&2 || return 1
 			certbot certonly --standalone --cert-name "$hostname" -d "$hostname" \
 				--non-interactive --register-unsafely-without-email --agree-tos >&2
 			;;

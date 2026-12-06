@@ -18,6 +18,7 @@ mkdir -p "$bin_dir" "$live_root"
 cat > "$bin_dir/apt-get" <<'EOF'
 #!/bin/sh
 printf 'apt-get %s\n' "$*" >> "${MOCK_COMMAND_LOG:?}"
+[ "${MOCK_CERTBOT_APT_FAIL:-0}" != 1 ] || exit 1
 printf 'mock apt output\n'
 EOF
 
@@ -29,6 +30,7 @@ EOF
 cat > "$bin_dir/certbot" <<'EOF'
 #!/bin/sh
 printf 'certbot %s\n' "$*" >> "${MOCK_COMMAND_LOG:?}"
+[ "${MOCK_CERTBOT_FAIL:-0}" != 1 ] || exit 1
 if [ "${1:-}" = plugins ]; then
 	printf '* dns-cloudflare\n'
 	exit 0
@@ -94,21 +96,29 @@ cert_dir=$(emailwiz_certbot_run mail.http.example http-01 "$bin_dir/acme-dns-cli
 assert_contains 'HTTP-01 method selected: Certbot standalone' "$http_output"
 assert_contains 'Emailwiz does not modify firewall rules' "$http_output"
 assert_contains 'sudo ufw allow 80/tcp' "$http_output"
-assert_contains 'apt-get install -y certbot' "$command_log"
+assert_contains 'apt-get install -y --no-remove certbot' "$command_log"
 assert_contains 'certbot certonly --standalone --cert-name mail.http.example' "$command_log"
+if MOCK_CERTBOT_FAIL=1 emailwiz_certbot_run mail.http.example http-01 "$bin_dir/acme-dns-client" '' >/dev/null 2>&1; then
+	printf 'An existing certificate concealed a Certbot failure.\n' >&2
+	exit 1
+fi
+if MOCK_CERTBOT_APT_FAIL=1 emailwiz_certbot_run mail.http.example http-01 "$bin_dir/acme-dns-client" '' >/dev/null 2>&1; then
+	printf 'An existing certificate concealed an APT failure.\n' >&2
+	exit 1
+fi
 
 reset_test
 export MOCK_NETSTAT_OUTPUT='tcp 0 0 0.0.0.0:80 0.0.0.0:* LISTEN 123/nginx\n'
 emailwiz_certbot_run mail.nginx.example http-01 "$bin_dir/acme-dns-client" '' >/dev/null 2> "$test_root/nginx.out"
 assert_contains 'HTTP-01 method selected: Nginx' "$test_root/nginx.out"
-assert_contains 'apt-get install -y certbot python3-certbot-nginx' "$command_log"
+assert_contains 'apt-get install -y --no-remove certbot python3-certbot-nginx' "$command_log"
 assert_contains 'certbot certonly --nginx --cert-name mail.nginx.example' "$command_log"
 
 reset_test
 export MOCK_NETSTAT_OUTPUT='tcp6 0 0 :::80 :::* LISTEN 456/apache2\n'
 emailwiz_certbot_run mail.apache.example http-01 "$bin_dir/acme-dns-client" '' >/dev/null 2> "$test_root/apache.out"
 assert_contains 'HTTP-01 method selected: Apache' "$test_root/apache.out"
-assert_contains 'apt-get install -y certbot python3-certbot-apache' "$command_log"
+assert_contains 'apt-get install -y --no-remove certbot python3-certbot-apache' "$command_log"
 assert_contains 'certbot certonly --apache --cert-name mail.apache.example' "$command_log"
 
 reset_test
@@ -146,7 +156,7 @@ chmod 0600 "$credentials"
 emailwiz_certbot_run mail.cloudflare.example dns-cloudflare "$bin_dir/acme-dns-client" "$credentials" \
 	>/dev/null 2> "$test_root/cloudflare.out"
 assert_contains 'DNS-01 method selected: Cloudflare API token' "$test_root/cloudflare.out"
-assert_contains 'apt-get install -y certbot python3-certbot-dns-cloudflare' "$command_log"
+assert_contains 'apt-get install -y --no-remove certbot python3-certbot-dns-cloudflare' "$command_log"
 assert_contains "--dns-cloudflare-credentials $credentials" "$command_log"
 
 chmod 0644 "$credentials"

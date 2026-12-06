@@ -5,12 +5,14 @@ emailwiz_installer_configure_spamassassin() {
 		if [ -f /etc/default/spamassassin ]; then
 			sed -i 's|^CRON=0|CRON=1|' /etc/default/spamassassin
 			printf 'Restarting spamassassin...'
-			service spamassassin restart && printf ' ...done\n'
+			service spamassassin restart || die "Could not restart spamassassin."
+			printf ' ...done\n'
 			systemctl enable spamassassin
 		elif [ -f /etc/default/spamd ]; then
 			sed -i 's|^CRON=0|CRON=1|' /etc/default/spamd
 			printf 'Restarting spamd...'
-			service spamd restart && printf ' ...done\n'
+			service spamd restart || die "Could not restart spamd."
+			printf ' ...done\n'
 			systemctl enable spamd
 		else
 			die 'Neither /etc/default/spamassassin nor /etc/default/spamd exists; SpamAssassin setup cannot continue.'

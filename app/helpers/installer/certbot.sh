@@ -25,17 +25,17 @@ emailwiz_certbot_run() {
 				emailwiz_certbot_error "Cloudflare credentials can only be used with dns-cloudflare."
 				return 1
 			fi
-			emailwiz_certbot_run_http "$hostname"
+			emailwiz_certbot_run_http "$hostname" || return 1
 			;;
 		dns-acme)
 			if [ -n "$cloudflare_credentials" ]; then
 				emailwiz_certbot_error "Cloudflare credentials can only be used with dns-cloudflare."
 				return 1
 			fi
-			emailwiz_certbot_run_acme_dns "$hostname" "$acme_dns_client"
+			emailwiz_certbot_run_acme_dns "$hostname" "$acme_dns_client" || return 1
 			;;
 		dns-cloudflare)
-			emailwiz_certbot_run_cloudflare "$hostname" "$cloudflare_credentials"
+			emailwiz_certbot_run_cloudflare "$hostname" "$cloudflare_credentials" || return 1
 			;;
 		*) emailwiz_certbot_error "Unknown Certbot authenticator: $authenticator"; return 1 ;;
 	esac

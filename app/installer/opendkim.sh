@@ -13,10 +13,13 @@ InternalHosts refile:/etc/postfix/dkim/trustedhosts' >> /etc/opendkim.conf
 	sed -i '/^#Canonicalization/s/simple/relaxed\/simple/' /etc/opendkim.conf
 	sed -i '/^#Canonicalization/s/^#//' /etc/opendkim.conf
 
-	sed -i '/Socket/s/^#*/#/' /etc/opendkim.conf
-	grep -q '^Socket\s*inet:12301@localhost' /etc/opendkim.conf || echo 'Socket inet:12301@localhost' >> /etc/opendkim.conf
+	if ! grep -Fxq 'Socket inet:12301@127.0.0.1' /etc/opendkim.conf; then
+		sed -i '/^[[:space:]]*Socket[[:space:]]/s/^/#/' /etc/opendkim.conf
+		echo 'Socket inet:12301@127.0.0.1' >> /etc/opendkim.conf
+	fi
 
-	sed -i '/^SOCKET/d' /etc/default/opendkim && echo "SOCKET=\"inet:12301@localhost\"" >> /etc/default/opendkim
+	sed -i '/^SOCKET/d' /etc/default/opendkim
+	echo 'SOCKET="inet:12301@127.0.0.1"' >> /etc/default/opendkim
 
 	echo 'Configuring Postfix with OpenDKIM settings...'
 	postconf -e 'smtpd_sasl_security_options = noanonymous, noplaintext'
@@ -24,8 +27,8 @@ InternalHosts refile:/etc/postfix/dkim/trustedhosts' >> /etc/opendkim.conf
 	postconf -e "myhostname = $maildomain"
 	postconf -e 'milter_default_action = accept'
 	postconf -e 'milter_protocol = 6'
-	postconf -e 'smtpd_milters = inet:localhost:12301'
-	postconf -e 'non_smtpd_milters = inet:localhost:12301'
+	postconf -e 'smtpd_milters = inet:127.0.0.1:12301'
+	postconf -e 'non_smtpd_milters = inet:127.0.0.1:12301'
 	postconf -e 'mailbox_command ='
 
 	postconf -e 'smtpd_forbid_bare_newline = normalize'
@@ -33,6 +36,8 @@ InternalHosts refile:/etc/postfix/dkim/trustedhosts' >> /etc/opendkim.conf
 	# shellcheck disable=SC2016
 	postconf -e 'smtpd_forbid_bare_newline_exclusions = $mynetworks'
 
-	/lib/opendkim/opendkim.service.generate
+	if [ -x /lib/opendkim/opendkim.service.generate ]; then
+		/lib/opendkim/opendkim.service.generate
+	fi
 	systemctl daemon-reload
 }

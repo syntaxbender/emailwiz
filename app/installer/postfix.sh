@@ -13,7 +13,7 @@ emailwiz_installer_configure_postfix() {
 
 	postconf -e "smtpd_tls_key_file=$certdir/privkey.pem"
 	postconf -e "smtpd_tls_cert_file=$certdir/fullchain.pem"
-	postconf -e "smtp_tls_CAfile=$certdir/cert.pem"
+	postconf -e 'smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt'
 	postconf -e 'smtpd_tls_security_level = may'
 	postconf -e 'smtp_tls_security_level = may'
 	postconf -e 'smtpd_tls_auth_only = yes'
@@ -47,8 +47,11 @@ emailwiz_installer_configure_postfix() {
 	postconf -e 'mailbox_command ='
 
 	postconf -e 'header_checks = regexp:/etc/postfix/header_checks'
-	echo "/^Received:.*/     IGNORE
-/^X-Originating-IP:/    IGNORE" >> /etc/postfix/header_checks
+	for header_rule in '/^Received:.*/     IGNORE' '/^X-Originating-IP:/    IGNORE'; do
+		if ! grep -Fxq "$header_rule" /etc/postfix/header_checks 2>/dev/null; then
+			printf '%s\n' "$header_rule" >> /etc/postfix/header_checks
+		fi
+	done
 
 	emailwiz_installer_configure_postfix_master
 }
@@ -56,7 +59,9 @@ emailwiz_installer_configure_postfix() {
 emailwiz_installer_configure_postfix_master() {
 	echo "Configuring Postfix's master.cf..."
 
-	sed -i '/^\s*-o/d;/^\s*submission/d;/^\s*smtp/d;/^\s*spamassassin[[:space:]]/d;/^\s*user=debian-spamd[[:space:]]/d' /etc/postfix/master.cf
+	for managed_service in smtp/unix smtp/inet submission/inet smtps/inet submissions/inet spamassassin/unix; do
+		postconf -MX "$managed_service"
+	done
 
 	echo "smtp unix - - n - - smtp
 smtp inet n - y - - smtpd" >> /etc/postfix/master.cf
@@ -71,13 +76,13 @@ submission inet n       -       y       -       -       smtpd
   -o smtpd_tls_security_level=encrypt
   -o smtpd_tls_auth_only=yes
   -o smtpd_tls_wrappermode=no
-  -o smtpd_enforce_tls=yes
   -o smtpd_client_restrictions=permit_sasl_authenticated,reject
   -o smtpd_sender_restrictions=reject_sender_login_mismatch
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o smtpd_recipient_restrictions=permit_sasl_authenticated,reject_unauth_destination
 smtps     inet  n       -       y       -       -       smtpd
   -o syslog_name=postfix/smtps
+  -o smtpd_tls_security_level=encrypt
   -o smtpd_tls_wrappermode=yes
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o smtpd_recipient_restrictions=permit_mynetworks,permit_sasl_authenticated,reject" >> /etc/postfix/master.cf

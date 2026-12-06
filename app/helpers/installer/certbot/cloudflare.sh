@@ -28,7 +28,7 @@ emailwiz_certbot_run_cloudflare() {
 	cloudflare_credentials=$2
 	emailwiz_certbot_validate_cloudflare_credentials "$cloudflare_credentials" || return 1
 	printf '%s\n' "DNS-01 method selected: Cloudflare API token." >&2
-	apt-get install -y certbot python3-certbot-dns-cloudflare >&2
+	apt-get install -y --no-remove certbot python3-certbot-dns-cloudflare >&2 || return 1
 	if ! certbot plugins 2>/dev/null | grep -q 'dns-cloudflare'; then
 		emailwiz_certbot_error "Certbot dns-cloudflare plugin is unavailable after installation."
 		return 1

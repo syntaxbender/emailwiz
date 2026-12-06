@@ -1,19 +1,15 @@
 #!/bin/sh
 
 emailwiz_installer_install_packages() {
-	install_packages="postfix postfix-sqlite dovecot-imapd dovecot-pop3d dovecot-lmtpd dovecot-sieve dovecot-sqlite sqlite3 opendkim opendkim-tools net-tools fail2ban bind9-host"
+	install_packages="postfix postfix-sqlite dovecot-imapd dovecot-pop3d dovecot-lmtpd dovecot-sieve dovecot-sqlite sqlite3 opendkim opendkim-tools net-tools fail2ban bind9-host openssl ca-certificates"
 	if [ "$use_spamassassin" = yes ]; then
 		install_packages="$install_packages spamassassin spamc"
 	fi
 
-	systemctl -q stop dovecot
-	systemctl -q stop postfix
+	apt-get -o APT::Update::Error-Mode=any update || return 1
 	# Package names intentionally expand as separate arguments.
 	# shellcheck disable=SC2086
-	apt-get purge '?config-files' -y $install_packages
-	# Package names intentionally expand as separate arguments.
-	# shellcheck disable=SC2086
-	apt-get install -y $install_packages
+	apt-get install -y --no-remove $install_packages
 }
 
 emailwiz_installer_install_application() {
@@ -23,16 +19,16 @@ emailwiz_installer_install_application() {
 	install -d -m 0755 "$install_root"
 	install -d -m 0755 "$install_sbin_dir"
 
-	find "$EMAILWIZ_APP_DIR" -type d -print |
-	while IFS= read -r source_dir; do
-		relative_dir=${source_dir#"$EMAILWIZ_APP_DIR"}
-		install -d -m 0755 "$install_root$relative_dir"
-	done
-	find "$EMAILWIZ_APP_DIR" -type f -name '*.sh' -print |
-	while IFS= read -r source_file; do
-		relative_file=${source_file#"$EMAILWIZ_APP_DIR"}
-		install -m 0644 "$source_file" "$install_root$relative_file"
-	done
+	# GNU install -D creates missing parent directories and propagates errors
+	# from each module installation through find's batched exec.
+	find "$EMAILWIZ_APP_DIR" -type f -name '*.sh' -exec sh -ec '
+		source_root=$1
+		target_root=$2
+		shift 2
+		for source_file do
+			install -D -m 0644 "$source_file" "$target_root${source_file#"$source_root"}"
+		done
+	' sh "$EMAILWIZ_APP_DIR" "$install_root" {} +
 
 	install -m 0755 "$EMAILWIZ_REPO_DIR/emailwizctl" "$install_sbin_dir/emailwizctl"
 }

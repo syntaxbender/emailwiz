@@ -36,7 +36,7 @@ emailwiz_certbot_run_acme_dns() {
 		*' is an alias for '*) ;;
 		*) emailwiz_certbot_error "Public CNAME is missing for _acme-challenge.$hostname."; return 1 ;;
 	esac
-	apt-get install -y certbot >&2
+	apt-get install -y --no-remove certbot >&2 || return 1
 	certbot certonly --manual --preferred-challenges dns \
 		--manual-auth-hook "$acme_dns_client" --cert-name "$hostname" -d "$hostname" \
 		--non-interactive --register-unsafely-without-email --agree-tos >&2

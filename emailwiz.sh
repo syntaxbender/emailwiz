@@ -3,12 +3,15 @@
 # Emailwiz installer entrypoint. Installation features live under app/installer;
 # this stable wrapper only resolves and starts that application.
 
+set -e
 umask 0022
 
 EMAILWIZ_REPO_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 EMAILWIZ_APP_DIR=$EMAILWIZ_REPO_DIR/app
 EMAILWIZ_RUNTIME_MODE=development
 EMAILWIZ_TEST_MODE=0
+OS_RELEASE_FILE=/etc/os-release
+MAILNAME_FILE=/etc/mailname
 EMAILWIZ_INSTALL_PREFIX=/usr/local
 EMAILWIZ_INSTALL_LIB_DIR=/usr/local/lib/emailwiz
 EMAILWIZ_INSTALL_SBIN_DIR=/usr/local/sbin
