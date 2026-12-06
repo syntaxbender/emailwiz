@@ -6,7 +6,7 @@ init_database() {
 	chmod 0750 "$STATE_DIR"
 	chmod 0755 "$DNS_DIR"
 
-	"$SQLITE3" "$DB_PATH" <<'EOF'
+	"$SQLITE3" -bail "$DB_PATH" <<'EOF'
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS metadata (
     key TEXT PRIMARY KEY,
@@ -53,7 +53,7 @@ EOF
 			[ -n "$(metadata_get canonical_mail_hostname || true)" ] || metadata_set canonical_mail_hostname "$legacy_hostname"
 			[ -n "$(metadata_get canonical_cert_dir || true)" ] || metadata_set canonical_cert_dir "$legacy_cert_dir"
 		fi
-		"$SQLITE3" "$DB_PATH" <<'EOF'
+		"$SQLITE3" -bail "$DB_PATH" <<'EOF'
 PRAGMA foreign_keys = OFF;
 BEGIN IMMEDIATE;
 CREATE TABLE domains_emailwiz_v2 (
@@ -86,7 +86,7 @@ EOF
 		ownership_conflict=$(sql "SELECT home_path FROM mail_users GROUP BY home_path HAVING MIN(uid) <> MAX(uid) OR MIN(gid) <> MAX(gid) LIMIT 1;")
 		[ -z "$ownership_conflict" ] || die "Legacy users disagree on UID/GID for shared home: $ownership_conflict"
 
-		"$SQLITE3" "$DB_PATH" <<'EOF'
+		"$SQLITE3" -bail "$DB_PATH" <<'EOF'
 PRAGMA foreign_keys = OFF;
 BEGIN IMMEDIATE;
 INSERT INTO mailboxes(storage_id, home_path, uid, gid, created_at)
@@ -126,7 +126,7 @@ EOF
 	# required every address to have a password. Rebuild both tables once so
 	# multiple credentials can safely resolve to one Dovecot storage user.
 	if [ "$(sql "SELECT COUNT(*) FROM pragma_table_info('mailboxes') WHERE name = 'storage_id';")" -eq 0 ]; then
-		"$SQLITE3" "$DB_PATH" <<'EOF'
+		"$SQLITE3" -bail "$DB_PATH" <<'EOF'
 PRAGMA foreign_keys = OFF;
 BEGIN IMMEDIATE;
 CREATE TABLE mailboxes_emailwiz_v5 (
@@ -170,7 +170,7 @@ EOF
 	# Handle a partially upgraded schema that already has storage_id but still
 	# carries the version 4 NOT NULL password constraint.
 	if [ "$(sql "SELECT \"notnull\" FROM pragma_table_info('mail_users') WHERE name = 'password_hash';")" -eq 1 ]; then
-		"$SQLITE3" "$DB_PATH" <<'EOF'
+		"$SQLITE3" -bail "$DB_PATH" <<'EOF'
 PRAGMA foreign_keys = OFF;
 BEGIN IMMEDIATE;
 CREATE TABLE mail_users_emailwiz_v5 (
@@ -196,7 +196,7 @@ PRAGMA foreign_keys = ON;
 EOF
 	fi
 
-	"$SQLITE3" "$DB_PATH" <<'EOF'
+	"$SQLITE3" -bail "$DB_PATH" <<'EOF'
 CREATE INDEX IF NOT EXISTS mail_users_domain_enabled_idx
     ON mail_users(domain_id, enabled);
 CREATE INDEX IF NOT EXISTS mail_users_mailbox_idx
@@ -218,27 +218,33 @@ EOF
 }
 
 write_postfix_lookup_configs() {
-	mkdir -p "$POSTFIX_DIR"
-	cat > "$POSTFIX_DIR/emailwiz-virtual-domains.cf" <<EOF
+	lookup_dir=${1:-$POSTFIX_DIR}
+	mkdir -p "$lookup_dir" || return 1
+	cat > "$lookup_dir/emailwiz-virtual-domains.cf" <<EOF || return 1
 dbpath = $DB_PATH
 query = SELECT 1 FROM domains WHERE name = lower('%s') AND enabled = 1
 EOF
-	cat > "$POSTFIX_DIR/emailwiz-virtual-mailboxes.cf" <<EOF
+	cat > "$lookup_dir/emailwiz-virtual-mailboxes.cf" <<EOF || return 1
 dbpath = $DB_PATH
 query = SELECT 1 FROM mail_users u JOIN domains d ON d.id = u.domain_id WHERE u.canonical_localpart = replace(lower(substr('%s', 1, instr('%s', '@') - 1)), '.', '') AND d.name = lower(substr('%s', instr('%s', '@') + 1)) AND u.enabled = 1 AND d.enabled = 1
 EOF
-	cat > "$POSTFIX_DIR/emailwiz-sender-logins.cf" <<EOF
+	cat > "$lookup_dir/emailwiz-sender-logins.cf" <<EOF || return 1
 dbpath = $DB_PATH
 query = SELECT u.email FROM mail_users u JOIN domains d ON d.id = u.domain_id WHERE u.email = lower('%s') AND u.password_hash IS NOT NULL AND u.enabled = 1 AND d.enabled = 1
 EOF
-	chmod 0640 "$POSTFIX_DIR"/emailwiz-*.cf
-	if [ "${EMAILWIZ_TEST_MODE:-0}" != 1 ]; then
-		chown root:postfix "$POSTFIX_DIR"/emailwiz-*.cf
-	fi
+	for lookup_entry in virtual-domains virtual-mailboxes sender-logins; do
+		lookup_config="$lookup_dir/emailwiz-$lookup_entry.cf"
+		chmod 0640 "$lookup_config" || return 1
+		if [ "${EMAILWIZ_TEST_MODE:-0}" != 1 ] && [ "$lookup_dir" = "$POSTFIX_DIR" ]; then
+			chown root:postfix "$lookup_config" || return 1
+		fi
+	done
 }
 
 write_sieve_default() {
 	mkdir -p "$SIEVE_DIR"
+	# LMTP runs Sieve with each mailbox owner's UID/GID.
+	chmod 0755 "$SIEVE_DIR"
 	spamassassin_enabled=$(metadata_get spamassassin_enabled || true)
 	if [ "$spamassassin_enabled" = yes ]; then
 		cat > "$SIEVE_DIR/default.sieve" <<'EOF'
@@ -256,7 +262,8 @@ EOF
 	fi
 	chmod 0644 "$SIEVE_DIR/default.sieve"
 	if command -v sievec >/dev/null 2>&1; then
-		sievec "$SIEVE_DIR/default.sieve"
+		sievec "$SIEVE_DIR/default.sieve" "$SIEVE_DIR/default.svbin"
+		chmod 0644 "$SIEVE_DIR/default.svbin"
 	fi
 }
 

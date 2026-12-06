@@ -29,12 +29,13 @@ domain_delete() {
 	fi
 	sql "UPDATE domains SET enabled = 0, deleted_at = CURRENT_TIMESTAMP WHERE name = '$q_domain';"
 	if [ "$was_active" -eq 1 ]; then
-		if ! render_all; then
-			sql "UPDATE domains SET enabled = 1, deleted_at = NULL WHERE name = '$q_domain';" || true
-			render_all || warn "Could not restore the previous generated configuration automatically."
-			die "Configuration rendering failed; $domain was re-enabled."
-		fi
-		[ "$no_reload" -eq 1 ] || reload_services
+		apply_configuration "$no_reload" || {
+			apply_status=$?
+			sql "UPDATE domains SET enabled = 1, deleted_at = NULL WHERE name = '$q_domain';" ||
+				die "Could not roll back the database state for $domain."
+			restore_services_after_failure "$apply_status"
+			die "Could not apply configuration. $domain was re-enabled."
+		}
 	fi
 	if [ "$purge" -eq 1 ]; then
 		sql "DELETE FROM domains WHERE name = '$q_domain';"

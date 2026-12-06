@@ -100,8 +100,17 @@ validate_certificate_hostname() {
 	hostname=$2
 	validate_certificate_dir "$cert_dir"
 	[ "${EMAILWIZ_TEST_MODE:-0}" = 1 ] && return 0
-	openssl x509 -in "$cert_dir/fullchain.pem" -noout -checkhost "$hostname" >/dev/null 2>&1 ||
+	# Trust the configured leaf for this local identity check. Clients still
+	# validate the public chain independently.
+	openssl verify -partial_chain -trusted "$cert_dir/fullchain.pem" \
+		-verify_hostname "$hostname" "$cert_dir/fullchain.pem" >/dev/null ||
 		die "Certificate in $cert_dir is not valid for $hostname."
+	cert_public_key=$(openssl x509 -in "$cert_dir/fullchain.pem" -noout -pubkey) ||
+		die "Could not read the certificate public key in $cert_dir."
+	private_public_key=$(openssl pkey -in "$cert_dir/privkey.pem" -passin pass: -pubout) ||
+		die "Could not read the private key in $cert_dir."
+	[ "$cert_public_key" = "$private_public_key" ] ||
+		die "The certificate and private key in $cert_dir do not match."
 }
 
 load_canonical_tls() {

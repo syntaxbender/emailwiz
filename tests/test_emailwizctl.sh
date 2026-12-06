@@ -29,7 +29,7 @@ EOF
 
 cat > "$bin_dir/doveconf" <<'EOF'
 #!/bin/sh
-exit 0
+[ "${MOCK_DOVECONF_FAIL:-0}" != 1 ]
 EOF
 
 cat > "$bin_dir/postmap" <<'EOF'
@@ -54,11 +54,16 @@ EOF
 cat > "$bin_dir/systemctl" <<'EOF'
 #!/bin/sh
 printf 'systemctl %s\n' "$*" >> "${MOCK_COMMAND_LOG:?}"
+if [ "$*" = 'reload dovecot' ] && [ -n "${MOCK_RELOAD_FAIL_ONCE:-}" ] &&
+	[ ! -e "$MOCK_RELOAD_FAIL_ONCE" ]; then
+	: > "$MOCK_RELOAD_FAIL_ONCE"
+	exit 1
+fi
 EOF
 
 cat > "$bin_dir/sievec" <<'EOF'
 #!/bin/sh
-: > "$1.svbin"
+: > "$2"
 EOF
 
 cat > "$bin_dir/opendkim-genkey" <<'EOF'
@@ -243,6 +248,41 @@ export EMAILWIZ_APP_DIR="$repo_dir/app"
 MOCK_DOVECOT_VERSION=2.3.16 "$ctl" domain add example.com --no-reload
 PATH="$repo_dir:$PATH" MOCK_DOVECOT_VERSION=2.3.16 \
 	sh "$repo_dir/adddomain.sh" Example.NET --no-reload
+MOCK_DOVECOT_VERSION=2.3.16 "$ctl" domain add example.com --ensure --no-reload >/dev/null
+
+# Invalid staged configuration never replaces the live files.
+cp "$EMAILWIZ_DOVECOT_CONF" "$test_root/working-dovecot.conf"
+if MOCK_DOVECONF_FAIL=1 "$ctl" domain add invalid.example --no-reload >/dev/null 2>&1; then
+	printf 'A failed config validation was accepted.\n' >&2
+	exit 1
+fi
+assert_sql 0 "SELECT COUNT(*) FROM domains WHERE name = 'invalid.example';"
+cmp "$EMAILWIZ_DOVECOT_CONF" "$test_root/working-dovecot.conf"
+
+# A reload that fails after other services reloaded restores files and state
+# and then attempts to reload the restored configuration.
+cp "$EMAILWIZ_OPENDKIM_SIGNINGTABLE" "$test_root/working-signingtable"
+reload_count_before=$(awk '/systemctl reload dovecot/ { n++ } END { print n+0 }' "$MOCK_COMMAND_LOG")
+if MOCK_RELOAD_FAIL_ONCE="$test_root/failed-reload" "$ctl" domain delete example.net >/dev/null 2>&1; then
+	printf 'A failed reload was accepted.\n' >&2
+	exit 1
+fi
+assert_sql 1 "SELECT enabled FROM domains WHERE name = 'example.net';"
+cmp "$EMAILWIZ_OPENDKIM_SIGNINGTABLE" "$test_root/working-signingtable"
+reload_count_after=$(awk '/systemctl reload dovecot/ { n++ } END { print n+0 }' "$MOCK_COMMAND_LOG")
+[ "$reload_count_after" -eq "$((reload_count_before + 2))" ]
+
+if MOCK_RELOAD_FAIL_ONCE="$test_root/failed-tls-reload" "$ctl" system tls mx.example.com \
+	--cert-dir "$test_root/certs/mail.example.com" --authenticator external >/dev/null 2>&1; then
+	printf 'A failed TLS reload was accepted.\n' >&2
+	exit 1
+fi
+assert_sql mail.example.com "SELECT value FROM metadata WHERE key = 'canonical_mail_hostname';"
+assert_sql http-01 "SELECT value FROM metadata WHERE key = 'certificate_authenticator';"
+assert_contains 'v=spf1 mx a:mail.example.com -all' "$EMAILWIZ_DNS_DIR/example.net.txt"
+"$ctl" system tls mx.example.com --cert-dir "$test_root/certs/mail.example.com" --no-reload
+assert_contains 'v=spf1 mx a:mx.example.com -all' "$EMAILWIZ_DNS_DIR/example.net.txt"
+"$ctl" system tls mail.example.com --cert-dir "$test_root/certs/mail.example.com" --no-reload
 
 assert_contains 'auth_username_format = %Lu' "$EMAILWIZ_DOVECOT_CONF"
 assert_contains 'auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@-' "$EMAILWIZ_DOVECOT_CONF"

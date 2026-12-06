@@ -45,7 +45,7 @@ Usage:
   emailwizctl system render [--no-reload]
   emailwizctl system version
 
-  emailwizctl domain add DOMAIN [--no-reload]
+  emailwizctl domain add DOMAIN [--ensure] [--no-reload]
   emailwizctl domain list [--all]
   emailwizctl domain delete DOMAIN [--purge] [--no-reload]
   emailwizctl domain enable DOMAIN [--no-reload]
@@ -68,6 +68,18 @@ emailwiz_management_main() {
 	[ "$#" -gt 0 ] || { emailwiz_management_usage; exit 1; }
 	group=$1
 	shift
+	case "$group:${1:-}" in
+		system:init)
+			require_root
+			mkdir -p -m 0750 "$STATE_DIR"
+			lock_management_state
+			;;
+		system:tls|system:render|domain:add|domain:enable|domain:delete|user:add|user:passwd|user:enable|user:delete|alias:add)
+			require_root
+			require_database
+			lock_management_state
+			;;
+	esac
 	case "$group" in
 		system)
 			[ "$#" -gt 0 ] || die "system requires a subcommand."
@@ -118,4 +130,11 @@ emailwiz_management_main() {
 		-h|--help|help) emailwiz_management_usage ;;
 		*) die "Unknown command group: $group" ;;
 	esac
+}
+
+lock_management_state() {
+	# Lock the existing state directory without an extra file. Read-only
+	# commands can still inspect SQLite while a mutation is in progress.
+	exec 9< "$STATE_DIR"
+	flock -x 9 || die "Could not lock the Emailwiz state directory."
 }

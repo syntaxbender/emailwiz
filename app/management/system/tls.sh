@@ -34,32 +34,26 @@ system_tls() {
 	fi
 	validate_certificate_authenticator "$authenticator"
 
-	old_hostname=$(metadata_get canonical_mail_hostname || true)
-	old_cert_dir=$(metadata_get canonical_cert_dir || true)
-	old_authenticator=$(metadata_get certificate_authenticator || true)
-	metadata_set canonical_mail_hostname "$hostname"
-	metadata_set canonical_cert_dir "$cert_dir"
-	metadata_set certificate_authenticator "$authenticator"
+	domain_count=$(active_domain_count)
+	tls_keys="'canonical_mail_hostname', 'canonical_cert_dir', 'certificate_authenticator'"
+	old_tls=$(sql "SELECT 'INSERT INTO metadata VALUES(' || quote(key) || ',' || quote(value) || ');' FROM metadata WHERE key IN ($tls_keys);")
+	q_hostname=$(sql_escape "$hostname")
+	q_cert_dir=$(sql_escape "$cert_dir")
+	sql "BEGIN IMMEDIATE;
+		INSERT OR REPLACE INTO metadata(key, value) VALUES
+		('canonical_mail_hostname', '$q_hostname'),
+		('canonical_cert_dir', '$q_cert_dir'),
+		('certificate_authenticator', '$authenticator');
+		COMMIT;"
 
-	if [ "$(active_domain_count)" -gt 0 ]; then
-		if ! render_all; then
-			if [ -n "$old_hostname" ] && [ -n "$old_cert_dir" ]; then
-				metadata_set canonical_mail_hostname "$old_hostname"
-				metadata_set canonical_cert_dir "$old_cert_dir"
-				if [ -n "$old_authenticator" ]; then
-					metadata_set certificate_authenticator "$old_authenticator"
-				else
-					metadata_delete certificate_authenticator
-				fi
-				render_all || warn "Could not restore the previous generated configuration automatically."
-			else
-				metadata_delete canonical_mail_hostname
-				metadata_delete canonical_cert_dir
-				metadata_delete certificate_authenticator
-			fi
-			die "Configuration rendering failed; canonical TLS metadata was rolled back."
-		fi
-		[ "$no_reload" -eq 1 ] || reload_services
+	if [ "$domain_count" -gt 0 ]; then
+		apply_configuration "$no_reload" || {
+			apply_status=$?
+			sql "BEGIN IMMEDIATE; DELETE FROM metadata WHERE key IN ($tls_keys); $old_tls COMMIT;" ||
+				die "Could not restore the previous canonical TLS metadata."
+			restore_services_after_failure "$apply_status"
+			die "Could not apply configuration. The previous canonical TLS metadata was restored."
+		}
 	fi
 	say "Canonical mail TLS identity set to $hostname using $cert_dir ($authenticator)."
 }
