@@ -4,10 +4,17 @@ emailwiz_installer_usage() {
 	cat <<'EOF'
 Usage: emailwiz.sh [OPTIONS]
 
+  --mode MODE             host (default), quadlet or quadlet-rollout.
+  --user USER             Existing rootless service account for either Quadlet mode.
+  --check                 Check requirements only. No installation or deployment.
+  --render-dir DIR        Generate the two Quadlet deployment files only.
+  --image IMAGE           Standalone image (ghcr.io/syntaxbender/emailwiz:latest).
+  --listen-ip IPv4        Bind Nginx to one local IPv4 (default IPv4 and IPv6).
+  --port-offset N         Loopback port offset (default 10000).
   --domain DOMAIN         Hosted domain (default: /etc/mailname).
   --hostname HOST         Canonical server name (default: mail.DOMAIN).
   --cert-dir DIR          Use an existing TLS pair instead of issuing a certificate.
-  --data-dir DIR          Virtual mailbox root (default: /var/vmail).
+  --data-dir DIR          Mailbox root (host) or persistent container storage (Quadlet).
   --with-pop3             Enable implicit TLS POP3 on TCP/995 only.
   --without-pop3          Disable POP3 (default).
   --with-spamassassin     Install SpamAssassin and filter inbound SMTP mail.
@@ -25,7 +32,14 @@ emailwiz_installer_parse_options() {
 	initial_domain=''
 	initial_hostname=''
 	external_dir=''
-	mail_root=/var/vmail
+	mail_root=''
+	install_mode=host
+	service_user=''
+	listen_ip=''
+	mail_image=''
+	port_offset=''
+	render_dir=''
+	check_only=no
 	use_pop3=no
 	auth_explicit=0
 	use_spamassassin=no
@@ -37,9 +51,16 @@ emailwiz_installer_parse_options() {
 		case "$1" in
 			--with-pop3) use_pop3=yes ;;
 			--without-pop3) use_pop3=no ;;
-			--domain|--hostname|--cert-dir|--data-dir)
-				[ -n "${2:-}" ] || die "$1 needs a value."
+			--check) check_only=yes ;;
+			--mode|--user|--listen-ip|--image|--port-offset|--render-dir|--domain|--hostname|--cert-dir|--data-dir)
+				case "${2:-}" in ''|-*) die "$1 needs a value." ;; esac
 				case "$1" in
+					--mode) install_mode=$2 ;;
+					--user) service_user=$2 ;;
+					--listen-ip) listen_ip=$2 ;;
+					--image) mail_image=$2 ;;
+					--port-offset) port_offset=$2 ;;
+					--render-dir) render_dir=$2 ;;
 					--domain) initial_domain=$2 ;;
 					--hostname) initial_hostname=$2 ;;
 					--cert-dir) external_dir=$2 ;;
@@ -71,6 +92,17 @@ emailwiz_installer_parse_options() {
 		shift
 	done
 
+	case "$install_mode" in
+		host)
+			[ -z "$service_user$listen_ip$mail_image$port_offset$render_dir" ] ||
+				die "Quadlet arguments require --mode quadlet or quadlet-rollout."
+			mail_root=${mail_root:-/var/vmail}
+			;;
+		quadlet|quadlet-rollout)
+			[ "$check_only" = no ] || [ -z "$render_dir" ] || die "Choose --check or --render-dir."
+			;;
+		*) die "Unknown installation mode: $install_mode" ;;
+	esac
 	if [ -n "$external_dir" ]; then
 		[ "$auth_explicit$acme_dns_client_explicit" = 00 ] && [ -z "$cloudflare_credentials" ] ||
 			die 'Use --cert-dir without Certbot options.'

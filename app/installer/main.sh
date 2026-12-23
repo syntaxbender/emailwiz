@@ -41,9 +41,16 @@ emailwiz_installer_require_canonical_dns() {
 
 emailwiz_installer_main() {
 	emailwiz_installer_parse_options "$@"
+	if [ "$install_mode" != host ]; then
+		. "$EMAILWIZ_APP_DIR/installer/quadlet.sh"
+		mail_validate_options
+		if [ -n "$render_dir" ]; then
+			mail_render_files
+			return
+		fi
+	fi
 	require_root
 	validate_ubuntu_release
-	[ ! -e /etc/emailwiz/owner.conf ] || die "This host already has an Emailwiz container installation."
 	if [ -z "$initial_domain" ]; then
 		[ -s "$MAILNAME_FILE" ] || die "Specify --domain or set $MAILNAME_FILE."
 		initial_domain=$(cat "$MAILNAME_FILE")
@@ -53,6 +60,14 @@ emailwiz_installer_main() {
 	maildomain=$(normalize_domain "${initial_hostname:-mail.$domain}")
 	(validate_domain "$maildomain")
 	[ "$domain" != "$maildomain" ] || die "The hosted domain and Postfix hostname must differ."
+	if [ "$install_mode" != host ] || [ "$check_only" = yes ]; then
+		. "$EMAILWIZ_APP_DIR/installer/prerequisites.sh"
+		mail_preflight
+		if [ "$check_only" = yes ]; then return 0; fi
+		install_quadlet_mode
+		return
+	fi
+	[ ! -e /etc/emailwiz/owner.conf ] || die "This host already has an Emailwiz container installation."
 	[ -z "$external_dir" ] || validate_certificate_hostname "$external_dir" "$maildomain"
 	allow_suboptimal_ciphers=yes
 	emailwiz_installer_validate_authenticator

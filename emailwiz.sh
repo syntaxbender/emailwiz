@@ -3,7 +3,9 @@
 # Emailwiz installer entrypoint. Installation features live under app/installer;
 # this stable wrapper only resolves and starts that application.
 
-set -e
+# Keep the historical "sh emailwiz.sh" command working for Bash-based Quadlet modes.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
+set -eo pipefail
 umask 0022
 
 EMAILWIZ_REPO_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)

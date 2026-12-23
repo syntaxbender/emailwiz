@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Emailwiz container wrapper
+set -euo pipefail
+(( EUID == 0 )) || { echo 'Run sudo emailwizctl.' >&2; exit 1; }
+# shellcheck disable=SC1091
+source /etc/emailwiz/owner.conf
+[[ "$(id -u "$account")" == "$owner_uid" && "$owner_uid" != 0 ]] ||
+  { echo "Emailwiz service account changed." >&2; exit 1; }
+cd /
+runtime=/run/user/$owner_uid
+options=(-i)
+if [[ -t 0 && -t 1 && " $* " != *" --password-stdin "* ]]; then options+=(-t); fi
+exec /usr/sbin/runuser -u "$account" -- env -i HOME="$home" USER="$account" \
+  PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+  /usr/bin/podman exec "${options[@]}" --user 0 emailwiz /usr/local/sbin/emailwizctl "$@"

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Certbot deploy hook, also run once before first start.
+set -euo pipefail
+umask 077
+cd /
+base=/etc/emailwiz
+# shellcheck disable=SC1091
+source "$base/owner.conf"
+[[ -z ${RENEWED_LINEAGE:-} || "$RENEWED_LINEAGE" == "$cert_dir" ]] || exit 0
+[[ "$(id -u "$account")" == "$owner_uid" && "$owner_uid" != 0 && "$(id -gn "$account")" == "$account" ]] ||
+  { echo "Emailwiz service account changed." >&2; exit 1; }
+exec 9<"$base"
+flock -x 9
+stage=$(mktemp -d "$base/.tls.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+check_directory() {
+  local dir=$1
+  [[ "$(realpath -e "$dir")" == "$dir" ]] || return 1
+  while [[ "$dir" != / ]]; do
+    [[ -d "$dir" && "$(stat -c %u "$dir")" == 0 && -z "$(find -P "$dir" -maxdepth 0 -perm /022 -print)" ]] || return 1
+    dir=$(dirname "$dir")
+  done
+}
+check_directory "$cert_dir" || { echo "TLS directory must be controlled by root." >&2; exit 1; }
+for name in fullchain privkey; do
+  path="$cert_dir/$name.pem"
+  # Load only root-controlled material, including the targets of Certbot links.
+  path=$(realpath -e "$path")
+  check_directory "$(dirname "$path")" || exit 1
+  [[ -f "$path" && "$(stat -c %u "$path")" == 0 && -z "$(find -P "$path" -perm /022 -print)" ]] || exit 1
+  install -m 0640 -o root -g "$account" "$path" "$stage/$name.pem"
+done
+openssl verify -partial_chain -trusted "$stage/fullchain.pem" -verify_hostname "$hostname" "$stage/fullchain.pem" >/dev/null
+openssl x509 -in "$stage/fullchain.pem" -noout -pubkey >"$stage/pub"
+openssl pkey -in "$stage/privkey.pem" -passin pass: -pubout | cmp -s "$stage/pub" -
+install -d -m 0750 -o root -g "$account" "$base/tls"
+for name in fullchain privkey; do mv -fT "$stage/$name.pem" "$base/tls/$name.pem"; done
+[[ ${1:-} == --initial ]] && exit 0
+runtime=/run/user/$owner_uid
+# A stopped container will pick up the pair on its next start.
+if runuser -u "$account" -- env -i HOME="$home" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$runtime" \
+  DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" systemctl --user is-active --quiet emailwiz.service; then
+  /usr/local/sbin/emailwizctl system render
+fi
