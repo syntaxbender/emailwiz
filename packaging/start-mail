@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 0022
+EMAILWIZ_APP_DIR=/usr/local/lib/emailwiz
+source "$EMAILWIZ_APP_DIR/installer/main.sh"
+domain=$(normalize_domain "${EMAILWIZ_DOMAIN:?Set EMAILWIZ_DOMAIN}")
+maildomain=$(normalize_domain "${EMAILWIZ_HOSTNAME:-mail.$domain}")
+validate_domain "$domain"
+(validate_domain "$maildomain")
+use_spamassassin=${EMAILWIZ_SPAMASSASSIN:-no}
+certdir=/run/emailwiz/tls
+allow_suboptimal_ciphers=yes
+validate_certificate_hostname "$certdir" "$maildomain"
+printf '%s\n' "$domain" >/etc/mailname
+mkdir -p /var/vmail
+chmod 0711 /var/vmail
+if [[ ! -d /var/spool/postfix/private ]]; then
+    cp -a /usr/local/share/emailwiz/spool/. /var/spool/postfix/
+fi
+install -d -m 0755 -o opendkim -g opendkim /run/opendkim
+emailwizctl system init --spamassassin "$use_spamassassin" --pop3 "${EMAILWIZ_POP3:-no}"
+emailwizctl system tls "$maildomain" --cert-dir "$certdir" --authenticator external --no-reload
+if [[ "$(sqlite3 /var/lib/emailwiz/emailwiz.sqlite3 'SELECT count(*) FROM domains')" == 0 ]]; then
+    emailwizctl domain add "$domain" --no-reload
+fi
+emailwiz_installer_configure_postfix
+emailwiz_installer_configure_opendkim
+emailwizctl system render --no-reload
+# The Ubuntu systemd unit normally refreshes the Postfix chroot on startup.
+/usr/lib/postfix/configure-instance.sh -
+# A dead service must fail the whole unit so systemd can restart it.
+shutdown_mail() {
+    trap - EXIT TERM INT
+    postfix stop >/dev/null 2>&1 || :
+    for child in $(jobs -pr); do kill -TERM "$child" 2>/dev/null || :; done
+    wait || :
+}
+trap shutdown_mail EXIT
+trap 'exit 0' TERM INT
+busybox syslogd -n -O - &
+opendkim -f -u opendkim -x /etc/opendkim.conf &
+dovecot -F -o log_path=/dev/stderr &
+if [[ "$use_spamassassin" == yes ]]; then
+    chown debian-spamd:debian-spamd /var/lib/spamassassin
+    spamd --username=debian-spamd --max-children=2 --nouser-config &
+fi
+postfix start-fg &
+wait -n || :
+echo "A mail service exited unexpectedly" >&2
+exit 1
