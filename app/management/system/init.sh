@@ -281,8 +281,12 @@ EOF
 system_init() {
 	require_root
 	spamassassin=''
+	pop3=''
+	new_root=''
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
+			--pop3) pop3=${2:?missing --pop3 value}; shift 2 ;;
+			--mail-root) new_root=${2:?missing --mail-root value}; shift 2 ;;
 			--spamassassin)
 				[ "$#" -ge 2 ] || die "--spamassassin requires a value."
 				spamassassin=$2
@@ -299,6 +303,14 @@ system_init() {
 		spamassassin=${spamassassin:-no}
 	fi
 	case "$spamassassin" in yes|no) ;; *) die "SpamAssassin mode must be yes or no." ;; esac
+	[ -n "$pop3" ] || pop3=$(metadata_get pop3_enabled)
+	case "${pop3:-no}" in yes|no) ;; *) die "POP3S must be yes or no." ;; esac
+	old_root=$(metadata_get mail_root)
+	new_root=${new_root:-${old_root:-/var/vmail}}
+	[ -z "$old_root" ] || [ "$old_root" = "$new_root" ] || die "Cannot relocate existing mail storage with system init."
+	validate_mail_root "$new_root"
+	metadata_set mail_root "$new_root"
+	metadata_set pop3_enabled "${pop3:-no}"
 	metadata_set schema_version 5
 	metadata_delete certificate_mode
 	metadata_set spamassassin_enabled "$spamassassin"
@@ -307,7 +319,7 @@ system_init() {
 	metadata_set mailbox_format maildir
 	write_postfix_lookup_configs
 	write_sieve_default
-	write_renew_hook
+	in_container || write_renew_hook
 	if [ -f "$DOVECOT_CONF" ] && [ ! -f "$DOVECOT_CONF.pre-emailwiz" ]; then
 		cp -p "$DOVECOT_CONF" "$DOVECOT_CONF.pre-emailwiz"
 	fi

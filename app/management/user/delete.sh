@@ -23,12 +23,13 @@ user_delete() {
 			mail_purged=0
 			warn "Another mail address uses $home; the shared Mail directory was retained."
 		else
-			safe_purge_mail_dir "$home"
+			owner=$(sql "SELECT uid || ':' || gid FROM mailboxes WHERE id=$mailbox_id;")
+			safe_purge_mail_dir "$home" "$owner"
 		fi
 		sql "DELETE FROM mail_users WHERE email = '$q_address';"
 		[ "$mail_purged" -eq 0 ] || sql "DELETE FROM mailboxes WHERE id = $mailbox_id;"
 		if [ "$mail_purged" -eq 1 ]; then
-			say "Purged mail address $address and $home/Mail. The Unix account and home directory were retained."
+			say "Purged mail address $address and its mail data."
 		else
 			say "Purged mail address $address; shared mail data was retained."
 		fi

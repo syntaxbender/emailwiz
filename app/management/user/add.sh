@@ -11,7 +11,7 @@ user_add() {
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
 			--unix-user)
-				[ "$#" -ge 2 ] || die "--unix-user requires a value."
+				[ -n "${2:-}" ] || die "--unix-user requires a value."
 				unix_user=$2
 				shift 2
 				;;
@@ -19,7 +19,6 @@ user_add() {
 			*) die "Unknown user add option: $1" ;;
 		esac
 	done
-	[ -n "$unix_user" ] || die "user add requires --unix-user USER."
 	domain=${address#*@}
 	localpart=${address%@*}
 	canonical_localpart=$(canonicalize_localpart "$localpart")
@@ -29,11 +28,18 @@ user_add() {
 	q_canonical_localpart=$(sql_escape "$canonical_localpart")
 	conflicting_address=$(sql "SELECT u.email FROM mail_users u JOIN domains d ON d.id = u.domain_id WHERE d.name = '$q_domain' AND u.canonical_localpart = '$q_canonical_localpart' LIMIT 1;")
 	[ -z "$conflicting_address" ] || die "Address conflicts with existing dotted identity: $conflicting_address"
-	resolve_unix_user "$unix_user"
-	q_home=$(sql_escape "$home")
-	mailbox_row=$(sql "SELECT id || '|' || uid || '|' || gid FROM mailboxes WHERE home_path = '$q_home';")
-	[ -z "$mailbox_row" ] || die "The Unix user's mailbox is already managed. Add another address with '$PROGRAM alias add ADDRESS --to TARGET'."
-	read_password "$password_stdin"
+	if [ -n "$unix_user" ]; then
+		in_container && die "Unix mailboxes are available on the host only."
+		resolve_unix_user "$unix_user"
+		q_home=$(sql_escape "$home")
+		[ "$(sql "SELECT COUNT(*) FROM mailboxes WHERE home_path='$q_home';")" = 0 ] ||
+			die "Mailbox already managed. Use '$PROGRAM alias add ADDRESS --to TARGET'."
+		read_password "$password_stdin"
+	else
+		read_password "$password_stdin"
+		allocate_virtual_home
+		q_home=$(sql_escape "$home")
+	fi
 	q_localpart=$(sql_escape "$localpart")
 	q_hash=$(sql_escape "$password_hash")
 	prepare_mail_home "$home" "$uid" "$gid"
@@ -44,5 +50,5 @@ user_add() {
 			VALUES(last_insert_rowid(), (SELECT id FROM domains WHERE name = '$q_domain' AND enabled = 1),
 				'$q_localpart', '$q_canonical_localpart', '$q_address', '$q_hash');
 		COMMIT;"
-	say "Created mail user $address -> $home/Mail (Unix owner: $unix_user, UID $uid, GID $gid)."
+	say "Created mail user $address -> $home/Mail (UID $uid, GID $gid)."
 }

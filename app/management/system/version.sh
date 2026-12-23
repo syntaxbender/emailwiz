@@ -2,6 +2,7 @@
 
 system_version() {
 	require_database
+	printf 'pop3s=%s\nmail_root=%s\n' "$(metadata_get pop3_enabled)" "$(metadata_get mail_root)"
 	detect_dovecot
 	configured=$(metadata_get dovecot_family || true)
 	spamassassin=$(metadata_get spamassassin_enabled || true)

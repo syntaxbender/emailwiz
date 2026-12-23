@@ -54,6 +54,18 @@ resolve_unix_user() {
 
 validate_home_path() {
 	home=$1
+	virtual_root=$(metadata_get mail_root)
+	if [ -n "$virtual_root" ] && [ "${home%/*}" = "$virtual_root" ]; then
+		validate_mail_root "$virtual_root"
+		check_storage_parent "$virtual_root"
+		uid=${home##*/}
+		case "$uid" in ''|*[!0-9]*) die "Invalid virtual mailbox path." ;; esac
+		gid=$uid
+		[ "$uid" -ge 10000 ] && [ "$uid" -le 61183 ] &&
+			[ -d "$home" ] && [ ! -L "$home" ] && [ "$(stat -c %u:%g "$home")" = "$uid:$gid" ] ||
+			die "Unsafe virtual mailbox: $home"
+		return
+	fi
 	identity=$(lookup_home_identity "$home")
 	unix_user=${identity%%:*}
 	rest=${identity#*:}
@@ -137,6 +149,11 @@ read_password() {
 safe_purge_mail_dir() {
 	home=$1
 	validate_home_path "$home"
+	[ "$uid:$gid" = "$2" ] || die "Mail owner changed, refusing to purge."
+	if [ -n "$virtual_root" ] && [ "${home%/*}" = "$virtual_root" ]; then
+		find -P "$home" -xdev -depth -delete
+		return
+	fi
 	mail_dir="$home/Mail"
 	[ -e "$mail_dir" ] || return 0
 	[ -d "$mail_dir" ] || die "Expected Mail directory is not a directory: $mail_dir"
@@ -145,4 +162,54 @@ safe_purge_mail_dir() {
 	resolved_mail=$(readlink -f "$mail_dir")
 	[ "$resolved_mail" = "$resolved_home/Mail" ] || die "Refusing to purge unexpected Mail path: $resolved_mail"
 	find -P "$mail_dir" -xdev -depth -delete
+}
+
+# Keep virtual homes disjoint from the Unix-user namespace, including on purge.
+validate_mail_root() {
+	case "$1" in
+		/|/home|/home/*|*[!a-zA-Z0-9_./-]*) die "Invalid virtual mail root: $1" ;;
+		/*) ;;
+		*) die "Mail root must be absolute." ;;
+	esac
+	[ "$(realpath -m "$1")" = "$1" ] || die "Mail root must be canonical and free of symlinks."
+}
+
+check_storage_parent() (
+	dir=$1
+	while [ "$dir" != / ]; do
+		[ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -c %u "$dir")" = 0 ] &&
+			[ -z "$(find -P "$dir" -maxdepth 0 -perm /022 -print)" ] ||
+			die "Mail storage needs root-owned, protected directories: $dir"
+		dir=$(dirname "$dir")
+	done
+)
+
+# Management mutations hold a directory lock. Do not recycle IDs after purge.
+allocate_virtual_home() {
+	virtual_root=$(metadata_get mail_root)
+	validate_mail_root "$virtual_root"
+	check_storage_parent "$(dirname "$virtual_root")"
+	if [ ! -d "$virtual_root" ]; then mkdir -m 0711 "$virtual_root"; fi
+	check_storage_parent "$virtual_root"
+	minimum=60001
+	maximum=61183
+	if in_container; then minimum=10000; maximum=59999; fi
+	uid=$(metadata_get next_virtual_uid)
+	uid=${uid:-$minimum}
+	case "$uid" in *[!0-9]*) die "Invalid virtual UID counter." ;; esac
+	[ "$uid" -ge "$minimum" ] || die "Invalid virtual UID range."
+	while [ "$uid" -le "$maximum" ]; do
+		home=$virtual_root/$uid
+		if ! getent passwd "$uid" >/dev/null && ! getent group "$uid" >/dev/null &&
+			[ ! -e "$home" ] && [ ! -L "$home" ] &&
+			[ "$(sql "SELECT count(*) FROM mailboxes WHERE uid=$uid OR gid=$uid;")" = 0 ]; then
+			gid=$uid
+			metadata_set next_virtual_uid "$((uid + 1))"
+			mkdir -m 0700 "$home"
+			chown "$uid:$gid" "$home"
+			return
+		fi
+		uid=$((uid + 1))
+	done
+	die "Virtual mailbox UID range exhausted."
 }

@@ -24,3 +24,7 @@ require_root() {
 require_command() {
 	command -v "$1" >/dev/null 2>&1 || die "Required command not found: $1"
 }
+
+in_container() {
+	[ -f /usr/local/share/emailwiz/container ]
+}

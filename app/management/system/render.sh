@@ -24,7 +24,7 @@ auth_mechanisms = plain login
 auth_username_chars = abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.@-
 auth_username_format = %Lu
 recipient_delimiter = +
-protocols = imap pop3 lmtp
+protocols = imap lmtp$pop_protocol
 
 passdb {
     driver = sql
@@ -78,9 +78,6 @@ protocol lmtp {
     postmaster_address = postmaster@$CANONICAL_MAIL_HOSTNAME
     mail_plugins = \$mail_plugins sieve
 }
-protocol pop3 {
-    pop3_no_flag_updates = yes
-}
 
 plugin {
     sieve = ~/.dovecot.sieve
@@ -89,7 +86,8 @@ plugin {
     sieve_global_dir = $SIEVE_DIR
 }
 EOF
-	render_dovecot_tls_23
+	render_dovecot_tls_23 || return 1
+	render_mail_listeners
 }
 
 render_dovecot_sql_23() {
@@ -118,7 +116,7 @@ auth_username_format = %{user | lower}
 recipient_delimiter = +
 protocols {
     imap = yes
-    pop3 = yes
+    pop3 = $pop_enabled
     lmtp = yes
 }
 
@@ -181,9 +179,6 @@ protocol lmtp {
         sieve = yes
     }
 }
-protocol pop3 {
-    pop3_no_flag_updates = yes
-}
 
 sieve_script personal {
     path = ~/.dovecot.sieve
@@ -194,10 +189,52 @@ sieve_script default {
     path = $SIEVE_DIR/default.sieve
 }
 EOF
-	render_dovecot_tls_24
+	render_dovecot_tls_24 || return 1
+	render_mail_listeners
+}
+
+render_mail_listeners() {
+	proxy=no
+	if in_container; then
+		# RootlessKit on the explicitly selected slirp4netns network.
+		echo 'haproxy_trusted_networks = 10.0.2.100/32 127.0.0.1/32'
+		proxy=yes
+	fi
+	cat <<EOF
+service imap-login {
+    inet_listener imap {
+        port = 0
+    }
+    inet_listener imaps {
+        port = 993
+        ssl = yes
+        haproxy = $proxy
+    }
+}
+EOF
+	[ "$pop_enabled" = yes ] || return 0
+	cat <<EOF
+service pop3-login {
+    inet_listener pop3 {
+        port = 0
+    }
+    inet_listener pop3s {
+        port = 995
+        ssl = yes
+        haproxy = $proxy
+    }
+}
+protocol pop3 {
+    pop3_no_flag_updates = yes
+}
+EOF
 }
 
 stage_configuration() {
+	pop_enabled=$(metadata_get pop3_enabled) || return 1
+	pop_enabled=${pop_enabled:-no}
+	pop_protocol=''
+	if [ "$pop_enabled" = yes ]; then pop_protocol=' pop3'; fi
 	if [ "$DOVECOT_FAMILY" = 2.3 ]; then
 		render_dovecot_sql_23 > "$stage/dovecot-sql" || return 1
 		render_dovecot_23 > "$stage/dovecot" || return 1
@@ -316,6 +353,10 @@ restore_configuration_files() {
 }
 
 reload_services() {
+	if in_container; then
+		pkill -USR1 -x opendkim && postfix reload && doveadm reload
+		return
+	fi
 	for service_name in opendkim postfix dovecot; do
 		systemctl reload "$service_name" || return 1
 	done
@@ -378,10 +419,7 @@ apply_configuration() (
 
 restore_services_after_failure() {
 	if [ "$1" -eq 2 ]; then
-		for service_name in opendkim postfix dovecot; do
-			systemctl reload "$service_name" ||
-				warn "Configuration files were restored, but $service_name could not reload them."
-		done
+		reload_services || warn "Configuration restored but service reload failed."
 	fi
 }
 

@@ -26,6 +26,11 @@ use_spamassassin=no
 "$ctl" domain add "$domain" --no-reload >/dev/null
 "$ctl" domain add example-net.test --no-reload >/dev/null
 "$ctl" domain add "$domain" --ensure --no-reload >/dev/null
+printf '%s\n' 'virtual-test' | "$ctl" user add virtual@example.com --password-stdin
+[ "$(stat -c %u:%g:%a /var/vmail/60001/Mail)" = 60001:60001:700 ]
+! getent passwd 60001 >/dev/null
+"$ctl" user delete virtual@example.com --purge
+[ ! -d /var/vmail/60001 ]
 useradd -m mailboxowner
 printf '%s\n' 'first-test-password' | "$ctl" user add ahmet.mehmet@example.com --unix-user mailboxowner --password-stdin
 "$ctl" alias add info@example-net.test --to ahmet.mehmet@example.com

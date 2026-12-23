@@ -40,7 +40,7 @@
 emailwiz_management_usage() {
 	cat <<'EOF'
 Usage:
-  emailwizctl system init [--spamassassin yes|no]
+  emailwizctl system init [--spamassassin yes|no] [--pop3 yes|no] [--mail-root DIR]
   emailwizctl system tls HOSTNAME --cert-dir DIR [--authenticator METHOD] [--no-reload]
   emailwizctl system render [--no-reload]
   emailwizctl system version
@@ -50,7 +50,7 @@ Usage:
   emailwizctl domain delete DOMAIN [--purge] [--no-reload]
   emailwizctl domain enable DOMAIN [--no-reload]
 
-  emailwizctl user add ADDRESS --unix-user USER [--password-stdin]
+  emailwizctl user add ADDRESS [--unix-user USER] [--password-stdin]
   emailwizctl user list [--domain DOMAIN] [--all]
   emailwizctl user passwd ADDRESS [--password-stdin]
   emailwizctl user delete ADDRESS [--purge]
@@ -58,6 +58,7 @@ Usage:
 
   emailwizctl alias add ADDRESS --to TARGET [--passwd|--password-stdin]
 
+Without --unix-user a private virtual mailbox is allocated. Unix accounts require a host install.
 Passwords are prompted for by default. Use --password-stdin for automation.
 All domains use the system's canonical mail hostname and TLS certificate.
 Each domain receives its own DKIM key.
