@@ -26,7 +26,7 @@ emailwiz_certbot_http_method() {
 emailwiz_certbot_run_http() {
 	hostname=$1
 	printf '%s\n' "Emailwiz does not modify firewall rules for HTTP-01." >&2
-	printf '%s\n' "Ensure inbound TCP/80 is allowed by UFW and any provider firewall (for example: sudo ufw allow 80/tcp)." >&2
+	printf '%s\n' "Allow inbound TCP/80 in the host and provider firewalls before requesting HTTP-01." >&2
 	http_method=$(emailwiz_certbot_http_method) || return 1
 	case "$http_method" in
 		nginx)

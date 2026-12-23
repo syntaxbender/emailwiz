@@ -22,12 +22,12 @@ export PATH="$test_dir:$PATH"
 detect_dovecot() { DOVECOT_VERSION=2.3.16; }
 emailwiz_installer_require_canonical_dns() { :; }
 emailwiz_certbot_run() { printf '%s\n' "$test_dir/cert"; }
-emailwiz_installer_open_mail_ports() { :; }
+emailwiz_installer_open_mail_ports() { exit 1; }
 emailwiz_installer_install_application() { :; }
 emailwiz_installer_run_management() { printf '%s\n' "$*" >> "$test_dir/steps"; }
 emailwiz_installer_configure_postfix() { :; }
 emailwiz_installer_configure_opendkim() { :; }
-emailwiz_installer_configure_fail2ban() { :; }
+emailwiz_installer_configure_fail2ban() { exit 1; }
 emailwiz_installer_configure_spamassassin() { :; }
 emailwiz_installer_finalize_services() { :; }
 emailwiz_installer_print_summary() { :; }
@@ -71,5 +71,17 @@ if grep -q 'apt-get purge' "$test_dir/steps"; then
 	exit 1
 fi
 grep -Fxq 'domain add example.com --ensure --no-reload' "$test_dir/steps"
+grep -Fxq 'system init --spamassassin no --pop3 no --mail-root /var/vmail' "$test_dir/steps"
+if grep -Eq 'dovecot-pop3d|fail2ban|ufw' "$test_dir/steps"; then exit 1; fi
+
+# Explicit domain, hostname, TLS and mailbox preferences need no /etc/mailname.
+printf 'invalid\n' > "$MAILNAME_FILE"
+emailwiz_certbot_run() { exit 1; }
+emailwiz_installer_main --domain example.net --hostname mail.example.com --cert-dir "$test_dir/cert" \
+	--with-pop3 --data-dir /srv/mail
+grep -Fq 'dovecot-pop3d' "$test_dir/steps"
+grep -Fxq 'system init --spamassassin no --pop3 yes --mail-root /srv/mail' "$test_dir/steps"
+grep -Fxq 'domain add example.net --ensure --no-reload' "$test_dir/steps"
+grep -Fxq "system tls mail.example.com --cert-dir $test_dir/cert --authenticator external --no-reload" "$test_dir/steps"
 
 printf '%s\n' 'Installer preflight tests passed'

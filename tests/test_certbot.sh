@@ -95,7 +95,7 @@ cert_dir=$(emailwiz_certbot_run mail.http.example http-01 "$bin_dir/acme-dns-cli
 [ "$cert_dir" = "$live_root/mail.http.example" ]
 assert_contains 'HTTP-01 method selected: Certbot standalone' "$http_output"
 assert_contains 'Emailwiz does not modify firewall rules' "$http_output"
-assert_contains 'sudo ufw allow 80/tcp' "$http_output"
+assert_contains 'Allow inbound TCP/80' "$http_output"
 assert_contains 'apt-get install -y --no-remove certbot' "$command_log"
 assert_contains 'certbot certonly --standalone --cert-name mail.http.example' "$command_log"
 if MOCK_CERTBOT_FAIL=1 emailwiz_certbot_run mail.http.example http-01 "$bin_dir/acme-dns-client" '' >/dev/null 2>&1; then

@@ -1,12 +1,16 @@
 #!/bin/sh
 
 emailwiz_installer_install_packages() {
-	install_packages="postfix postfix-sqlite dovecot-imapd dovecot-pop3d dovecot-lmtpd dovecot-sieve dovecot-sqlite sqlite3 opendkim opendkim-tools net-tools fail2ban bind9-host openssl ca-certificates"
+	apt-get -o APT::Update::Error-Mode=any update || return 1
+	install_packages="postfix postfix-sqlite dovecot-imapd dovecot-lmtpd dovecot-sieve dovecot-sqlite sqlite3 opendkim opendkim-tools net-tools bind9-host openssl ca-certificates"
+	if [ "$use_pop3" = yes ]; then
+		install_packages="$install_packages dovecot-pop3d"
+	fi
 	if [ "$use_spamassassin" = yes ]; then
 		install_packages="$install_packages spamassassin spamc"
+		if apt-cache show spamd >/dev/null 2>&1; then install_packages="$install_packages spamd"; fi
 	fi
 
-	apt-get -o APT::Update::Error-Mode=any update || return 1
 	# Package names intentionally expand as separate arguments.
 	# shellcheck disable=SC2086
 	apt-get install -y --no-remove $install_packages

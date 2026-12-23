@@ -36,6 +36,7 @@ InternalHosts refile:/etc/postfix/dkim/trustedhosts' >> /etc/opendkim.conf
 	# shellcheck disable=SC2016
 	postconf -e 'smtpd_forbid_bare_newline_exclusions = $mynetworks'
 
+	in_container && return 0
 	if [ -x /lib/opendkim/opendkim.service.generate ]; then
 		/lib/opendkim/opendkim.service.generate
 	fi

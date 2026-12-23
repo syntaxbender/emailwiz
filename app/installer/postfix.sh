@@ -64,7 +64,8 @@ emailwiz_installer_configure_postfix_master() {
 	done
 
 	echo "smtp unix - - n - - smtp
-smtp inet n - y - - smtpd" >> /etc/postfix/master.cf
+smtp inet n - y - - smtpd
+  -o smtpd_sasl_auth_enable=no" >> /etc/postfix/master.cf
 
 	if [ "$use_spamassassin" = yes ]; then
 		echo "  -o content_filter=spamassassin" >> /etc/postfix/master.cf
@@ -90,5 +91,12 @@ smtps     inet  n       -       y       -       -       smtpd
 	if [ "$use_spamassassin" = yes ]; then
 		echo "spamassassin unix -     n       n       -       -       pipe
 	  user=debian-spamd argv=/usr/bin/spamc -f -e /usr/sbin/sendmail -oi -f \${sender} -- \${recipient}" >> /etc/postfix/master.cf
+	fi
+
+	if in_container; then
+		for listener in smtp submission smtps; do
+			postconf -P "$listener/inet/smtpd_upstream_proxy_protocol=haproxy"
+		done
+		postconf -e 'maillog_file=/dev/stdout'
 	fi
 }
