@@ -16,7 +16,6 @@ mappings.
 | Certbot | One Let's Encrypt certificate for the canonical mail hostname |
 | SpamAssassin (optional) | Inbound spam classification |
 | Pigeonhole Sieve | User filtering and the default SpamAssassin-to-`Junk` rule when enabled |
-| Fail2ban | Postfix and Dovecot login protection |
 
 ## Supported Ubuntu and Dovecot versions
 
@@ -39,8 +38,8 @@ Versions outside the Dovecot 2.3 and 2.4 families are rejected.
 ## Workflow and architecture
 
 The installer installs Ubuntu packages, configures the services and sets up the
-first hosted domain from `/etc/mailname`. It obtains the certificate for
-`mail.<initial-domain>` and installs `emailwizctl` for ongoing administration.
+first domain selected with `--domain` or `/etc/mailname`. It installs
+`emailwizctl` and uses one TLS identity, normally `mail.<domain>`.
 
 All hosted domains share one canonical server hostname and TLS certificate.
 For example, `example.com` and `example.net` can both use
@@ -50,25 +49,29 @@ SPF and DMARC records.
 ```text
 Inbound :25        Postfix -> SQLite recipient lookup -> Dovecot LMTP -> Maildir
 Sending :465/587   Postfix -> Dovecot SASL -> SQLite authentication
-Access :993/995    Dovecot -> SQLite authentication -> Maildir
+Access :993        Dovecot -> SQLite authentication -> Maildir (995 optional)
 ```
 
 Public addresses and physical mailboxes are separate:
 
-- `user add` creates one mailbox mapped to an existing Unix user's home,
-  UID and GID. Emailwiz does not create the Unix account or use its
-  `/etc/shadow` password.
+- `user add` allocates a private virtual home and a unique numeric UID/GID.
+  No Linux login is created. The host installer also supports existing Unix
+  accounts via `--unix-user`. Their login passwords remain independent.
+- Native installations allocate IDs 60001–61183. Reserve this range for mail.
+  Containers allocate 10000–59999 inside the user namespace. Each new ID is
+  checked against existing accounts, groups and mailboxes. A purge does not
+  recycle the ID.
 - Every public login address has its own password hash in SQLite.
 - `alias add --to` maps another public address to an existing mailbox. An alias
   may be delivery-only or have its own login password.
 - Dovecot resolves all addresses sharing a Maildir to one internal storage
   identity, `mailbox.<storage-id>@emailwiz.internal`. Emailwiz generates the
   storage ID once per mailbox. Clients use their public addresses to log in.
-- Mail is stored under `<unix-home>/Mail`; several aliases may share its
+- Mail is stored under `<mailbox-home>/Mail`; several aliases may share its
   messages, folders, read/deleted state and Sieve rules.
 
-When creating a mailbox, a missing `Mail` directory is created with the Unix
-user's UID/GID. An empty existing directory is reused with a warning. The Unix
+When creating a mailbox, a missing `Mail` directory is created with the
+mailbox UID/GID. An empty existing directory is reused with a warning. The Unix
 home must have the expected owner, and a non-empty unmanaged `Mail` directory
 or symlink causes an error. Existing mail is never migrated automatically.
 
@@ -84,13 +87,13 @@ new requests.
 
 Before installation:
 
-1. Put the initial hosted domain, such as `example.com`, in `/etc/mailname`.
+1. Supply `--domain example.com` or put the domain in `/etc/mailname`.
 2. Point `mail.example.com` to the server with an A and/or AAAA record.
 3. Configure the same hostname as the server's PTR/rDNS identity.
-4. Allow inbound ports 25, 110, 465, 587, 993 and 995 at the hosting provider.
-5. For HTTP-01, also make TCP/80 reachable through UFW and the provider
-   firewall. Emailwiz prints this requirement but does not change the TCP/80
-   UFW rule.
+4. Configure the firewall separately. Allow TCP 25 (inbound mail, opportunistic
+   STARTTLS, no SMTP AUTH), 465 (TLS), 587 (STARTTLS required) and 993 (TLS).
+   POP3S is opt-in on 995. Ports 110 and 143 are disabled. HTTP-01 also needs
+   TCP/80. Emailwiz leaves firewall rules and Fail2ban to the administrator.
 
 Clone the complete repository and run the installer as root:
 
@@ -104,7 +107,7 @@ The default command uses Let's Encrypt HTTP-01. It selects the Nginx or Apache
 Certbot plugin when either server owns TCP/80, otherwise it uses Certbot
 standalone. Self-signed certificate generation is not supported.
 
-Every installer option appears in these examples:
+Pick one certificate source and select any optional features.
 
 ```sh
 # Show installer options.
@@ -114,6 +117,10 @@ sh emailwiz.sh -h
 # HTTP-01 without SpamAssassin (default).
 sudo sh emailwiz.sh
 sudo sh emailwiz.sh --certbot-authenticator http-01 --without-spamassassin
+
+# Use existing fullchain.pem and privkey.pem and enable optional POP3S.
+sudo sh emailwiz.sh --domain example.com --hostname mx.example.com \
+  --cert-dir /etc/letsencrypt/live/mx.example.com --data-dir /var/vmail --with-pop3
 
 # Enable SpamAssassin with any certificate method.
 sudo sh emailwiz.sh --with-spamassassin
@@ -156,7 +163,7 @@ sudo chown root:root /etc/letsencrypt/credentials/cloudflare.ini
 sudo chmod 0600 /etc/letsencrypt/credentials/cloudflare.ini
 ```
 
-Installation creates the canonical `mail.<initial-domain>` certificate, adds
+By default installation creates the canonical `mail.<initial-domain>` certificate, adds
 the initial hosted domain, generates its DKIM key and prints its required
 MX/SPF/DKIM/DMARC records. DNS output is also stored under
 `/var/lib/emailwiz/dns/`.
@@ -164,6 +171,105 @@ MX/SPF/DKIM/DMARC records. DNS output is also stored under
 Rerunning the installer with the same active domain reuses the domain and its
 mailboxes. Add `dmarc@<domain>` as a mailbox or delivery alias if you publish
 the generated DMARC reporting address.
+
+## Container installation
+
+The installer in this repository supports native `host` (default), `quadlet`
+and `quadlet-rollout` modes. Use it directly or via the
+[Shman wrapper](https://github.com/syntaxbender/shman). All modes use
+`sudo emailwizctl` on the host.
+
+### Prepare and check a Quadlet host
+
+Install rootless Podman with its user Quadlet generator, cgroup v2,
+slirp4netns and uidmap. Prepare a dedicated account with its own group,
+`/home/<user>`, linger, a running systemd user manager and at least 65536
+subordinate UIDs and GIDs. Set up Nginx with the stream module and
+`include /etc/nginx/stream-conf.d/*.conf;` inside the top-level `stream`
+block. Configure the firewall before installation. Keep the mail ports free
+on the first run. The public mail listeners are created after preparation.
+
+Provide an existing certificate using `--cert-dir` or install Certbot with
+the selected authenticator on the host. The default HTTP-01 method needs
+the Nginx plugin. DNS-01 uses a registered ACME-DNS client or the Cloudflare
+plugin with a protected credentials file.
+
+```bash
+sudo ./emailwiz.sh --mode quadlet --user emailwiz --domain example.com \
+  --certbot-authenticator dns-acme --check
+```
+
+Both Quadlet modes run the same checks automatically. `--check` exits before
+requesting certificates, changing configuration or starting services. A
+confirmed failure stops installation. Each TCP port is checked separately
+for IPv4 and for globally configured IPv6 on dual-stack installations.
+The checker recognizes Shman's WAN chain and simple INPUT policies.
+`UNKNOWN` is a warning that requires manual verification. It cannot prove
+external reachability or inspect provider firewalls.
+
+### Select one deployment owner
+
+Standalone mode installs the user unit, starts it, checks container health
+and validates `/etc/nginx/stream-conf.d/emailwiz.conf` before reloading Nginx.
+
+```bash
+sudo ./emailwiz.sh --mode quadlet --user emailwiz --domain example.com \
+  --certbot-authenticator dns-acme
+```
+
+Rollout mode checks the existing Rollout service and prepares host files only.
+Registration and activation of the Quadlet and stream definitions remain
+separate deployment operations.
+
+```bash
+sudo ./emailwiz.sh --mode quadlet-rollout --user emailwiz --domain example.com \
+  --certbot-authenticator dns-acme
+```
+
+To generate only `emailwiz.container` and `emailwiz.conf` in a new directory,
+run this without root. No service account or host changes are required.
+
+```bash
+./emailwiz.sh --mode quadlet --user emailwiz --render-dir ./preview
+```
+
+The default image is `ghcr.io/syntaxbender/emailwiz:latest`. Change `--image`,
+`--listen-ip` or `--port-offset` (default 10000) when rendering or installing
+standalone. Rollout uses the published files. Keep `--data-dir` and
+`--with-pop3` consistent with those files. By default data lives under
+`/home/<user>/containers/emailwiz`.
+
+### Local settings and persistent data
+
+Emailwiz creates `/etc/emailwiz/mail.env` with
+`EMAILWIZ_DOMAIN`, `EMAILWIZ_HOSTNAME`, `EMAILWIZ_POP3` and
+`EMAILWIZ_SPAMASSASSIN`. The two switches default to `no`. The initial domain
+is added only to an empty domain table. Manage later changes with `emailwizctl`.
+
+Nginx Stream sends the PROXY header on each mail connection. The image
+requires this header. Keep published backend ports on IPv4 loopback, restrict
+local access to the Nginx worker and retain the generated slirp4netns port
+handler. Mail daemons terminate TLS. Only the selected host certificate and
+key are mounted read-only at `/run/emailwiz/tls`. Configure changes and
+renewals on the host. Certbot runs `/etc/letsencrypt/renewal-hooks/deploy/emailwiz`
+after renewal. Run that hook manually after rotating an external certificate.
+Keep the TLS pair and parent directories under root control. Never commit
+the private key, `owner.conf`, credentials or runtime data.
+
+Keep `/var/lib/emailwiz`, `/var/vmail`, `/etc/postfix/dkim`, `/var/spool/postfix`
+and `/var/lib/spamassassin` on persistent storage. Back up all five together
+with numeric ownership preserved. Keep the Linux service account, its
+subordinate IDs and the data directory stable across releases. A mode change
+requires a separate data migration.
+
+The image workflow tests SMTP, IMAP, optional POP3S and data persistence
+before publishing the commit SHA and `latest` on `master`. To test locally
+without public ports or external mail delivery, run the following.
+
+```sh
+docker build -t local/emailwiz:review .
+bash tests/test_container.sh
+```
 
 ## Usage examples
 
@@ -199,24 +305,22 @@ configuration and DNS output.
 
 ### Mail users
 
-Create the Unix account first. `--unix-user` makes Emailwiz read its home, UID
-and GID from `/etc/passwd`; no filesystem path or Unix password is supplied:
+Create a virtual mailbox with a private Maildir. The same command works in all three modes.
 
 ```sh
-sudo useradd -m mehmet
-sudo emailwizctl user add alice@example.com --unix-user mehmet
+sudo emailwizctl user add alice@example.com
 ```
 
-One Unix home can be registered by `user add` only once. Add every additional
-address for that Maildir with `alias add --to`.
+Only a native installation can map an existing Unix home. Check ownership
+before using `sudo emailwizctl user add bob@example.com --unix-user mehmet`.
+Register each home once and use `alias add --to` for additional addresses.
 
 Passwords are prompted for without echoing. For automation, send exactly one
 line through standard input instead of placing a password in shell arguments:
 
 ```sh
 printf '%s\n' "$MAIL_PASSWORD" |
-  sudo emailwizctl user add alice@example.com \
-    --unix-user mehmet --password-stdin
+  sudo emailwizctl user add alice@example.com --password-stdin
 ```
 
 All user lifecycle commands are:
@@ -240,9 +344,9 @@ sudo emailwizctl user delete alice@example.com --purge
 ```
 
 Soft deletion disables login and delivery but retains the SQLite row and mail.
-Purging removes the address; when it is the final address using a mailbox,
-exactly `<unix-home>/Mail` is deleted. The Unix account and the rest of its home
-are retained.
+Purging the last address removes its virtual home and data. For a Unix
+mailbox only the Mail directory is removed. Other aliases keep the mailbox
+alive until the last address is purged.
 
 ### Aliases
 
@@ -343,7 +447,7 @@ sudo emailwizctl system tls mail.example.com \
 # The installer runs this automatically.
 sudo emailwizctl system init
 sudo emailwizctl system init --spamassassin yes
-sudo emailwizctl system init --spamassassin no
+sudo emailwizctl system init --spamassassin no --pop3 no --mail-root /var/vmail
 ```
 
 `system init --spamassassin yes|no` records the mode already selected for the
